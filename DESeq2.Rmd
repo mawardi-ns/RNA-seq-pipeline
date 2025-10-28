@@ -1,0 +1,530 @@
+---
+title: "DESeq2"
+output:
+  pdf_document: default
+  html_document: default
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+## **INTRODUCTION**
+
+This study investigates the role of TYK2, a gene linked to type 1
+diabetes, in beta-cell development and the response to IFN-alpha. RNA
+sequencing was performed at different stages of wild-type (WT) and TYK2
+knock-out (KO) human pluripotent stem cell (hPSC) lines, followed by
+downstream RNA-seq analysis to examine how gene expression differences
+across stages influence beta-cell development.
+
+## **METHODS**
+
+**Working environment and management**
+
+The RNA-sequence reads from the experiment were processed using
+Singularity(v4.3.3-3.el8), with Nextflow(v25.04.6) as the workflow
+manager. Singularity is a system that runs containers, which package the
+required software, tools, binaries, and dependencies necessary to run
+applications consistently across devices and operating systems (OS). The
+containerized tools and packages are bundled into an immutable file,
+known as an image. In the previous project, we focused on how Nextflow
+ensures seamless execution of a pipeline within a Conda environment. In
+this project, the platform that handles the environment is Singularity.
+
+**Reads quality check (QC)**
+
+There are two tools used for read QC, FastQC(v0.12.1) and
+MultiQC(v1.25). The parameters are set as default.
+
+**Reads alignment**
+
+There are two major steps on reads alignment using Spliced Transcripts
+Alignment to a Reference (STAR, v2.7.11), reference indexing and
+alignment. Conceptually, indexing is a part where searchable indexes,
+along with the splice variance junction information are created. This
+process is crucial as it makes alignment process faster. The genome
+reference used is GRCh38 human genome and the annotation is based on
+gencode v.45.
+
+**Reads count**
+
+The alignment process generated bam files for each sample, which stores
+the aligned reads to the mapped genome. The next step is reads counting
+using a versatile and efficient RNA-Seq read counting tool (VERS,
+v0.1.5). After counting, a table consists of the counts of each mapped
+genes is generated and stored. This result then is used as the count
+matrix for DESeq2 analysis.
+
+**DESeq2 Analysis**
+
+From this point on, the analysis process was done on R v4.4.3. The
+DESeq2(ver 1.46.0) was initialized by determining the column data and
+design variable. There are only two groups compared in this project,
+control and treatment group, with technical triplicate each. The design
+set was treatment. The quality check of counted reads was assessed and
+visualized using data transformation function within DESeq2 library,
+rlog (rld) and varianceStabilizingTransformation (vsd). Count matrix was
+also filtered with the parameter os the least count is \>=10.
+
+**Enrichment analysis**
+
+The DESeq2 analysis was performed using DESeq2, where genes that are
+differentially expressed evaluated based on the log2FoldChange (log2FC)
+and adjusted p-values (padj), with padj \< 0.05 as the threshold. Data
+filtering and visualization were carried out using tidyverse (v2.0.0),
+including dplyr (v1.1.4), ggplot2 (v3.5.1), and ggrepel (v0.9.6).
+
+Gene set enrichment analysis then perfomed using the fgsea(v1.32.4)
+package to identify pathways of the genes included from the ranking
+process.
+
+## **RESULTS AND DISCUSSIONS**
+
+**Quality control**
+
+In general, the reads quality from the sequencing process is appropriate for downstream analysis. Despite the flagged overrepresented sequences, the relative occurence of the duplicates is considered small, with only ~0.01% of the total reads. The sequence counts show that ~80% of the total reads of each sample are duplicates. However, this number is not concerning, as the distribution of sequence duplication level falls in the expected range (the duplication peaked at 20% of duplicates more than 10, and the line consistently decline thereafter). Furthermore, all samples show normal GC% distribution.
+
+Following the reads quality control, it is also possible to investigate the quality of alignment by evaluating the log records after STAR alignment. The multiqc report shows that all samples are >95% aligned, and >90% uniquely aligned. The mismatch rate is relatively insignificant across the sample, only 0.2% of the total alignment.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+##load the libraries
+library(DESeq2)
+library(tidyverse)
+
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+##DESeq2 object creation
+cts <- as.matrix(read.csv("results/verse_concat.csv", row.names="gene"))
+cts <- cts[, sort(colnames(cts))]
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+##reads before filtering inspection
+cts_prefil <- as.data.frame(cts) %>% rownames_to_column("gene") %>%
+  pivot_longer(-gene, names_to = "sample", values_to = "count")
+
+##create the histogram plot for the distribution
+ggplot(cts_prefil, aes(x = count)) +
+  geom_histogram(bins = 100, fill = "skyblue", color = "black") +
+  scale_x_log10() +
+  labs(title = "Distribution of counts (before filtering)",
+       x = "Log10(counts)",
+       y = "Number of genes")
+
+```
+
+**Read count before filtering**
+
+```{r, echo=FALSE, warning=FALSE}
+cat("The number of genes before filtering is:", nrow(cts), "\n")
+
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+##colData creation Created a colData consists of the group names used in the experiment
+coldata <- read.csv("coldata.csv")
+coldata
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+## dds creation
+dds_prefil <- DESeqDataSetFromMatrix(countData = cts, 
+                              colData = coldata,
+                              design = ~ treatment)
+dds_prefil
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+##dds pre-filtering (keep \>=10)
+keep <- rowSums(counts(dds_prefil)) >= 10
+dds <- dds_prefil[keep, ]
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+cts_long <- counts(dds)
+cts_filtered <- as.data.frame(cts_long) %>% rownames_to_column("gene") %>% pivot_longer(-gene, names_to = "sample", values_to = "count") %>% mutate(count = as.numeric(count))
+
+ggplot(filter(cts_filtered, count > 0), aes(x = count)) + geom_histogram(bins = 100, fill = "red", color = "black") + scale_x_log10() + labs(title = "Distribution of counts (after filtering)", x = "Log10(counts)", y = "Number of genes")
+```
+
+**Read count after filtering**
+
+```{r, echo=FALSE, warning=FALSE}
+cat("The number of genes after filtering is:", nrow(dds), "\n")
+
+```
+
+The histogram illustrates the difference in distribution between counts before and after filtering. The parameter used is to keep all genes with minimum of total 10 count across all samples. From the histogram, it is clear that filtering shift the data to be more normalized distribution. The filtering process is strictly to remove genes that have no biological relevance to the data, not to change biological perspective of data obtained. 
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+##running DESeq2
+dds <- DESeq(dds)
+res <- results(dds, contrast=c("treatment", "experiment","control"))
+res
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+##Quality Check #Normalization
+vsd <- vst(dds, blind=FALSE)
+rld <-rlog(dds, blind=FALSE)
+colnames(colData(vsd))
+```
+
+**RNA-Seq Quality Control**
+
+**Principal Component Analysis**
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+pcaData <- plotPCA(vsd, intgroup=c("treatment"), returnData=TRUE)
+percentVar <- round(100*attr(pcaData, "percentVar"))
+ggplot(pcaData, aes(PC1, PC2, color = treatment)) +
+  geom_point(size = 3) +
+  xlab(paste0("PC1: ", percentVar[1], "% variance")) +
+  ylab(paste0("PC2: ", percentVar[2], "% variance")) +
+  coord_fixed() +
+  theme_bw()
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+#heatmap plotting variable setting
+library(pheatmap)
+library(DESeq2)
+library(RColorBrewer)
+sampleDists <- dist(t(assay(vsd)))
+sampleDistMatrix <- as.matrix(sampleDists)
+annotation_col <- as.data.frame(colData(vsd)[, c("treatment"), drop = FALSE])
+auto_colors <- lapply(annotation_col, function(x) {
+  if (is.numeric(x)) {
+    colorRampPalette(rev(brewer.pal(9, "YlGnBu")))(100)
+  } else {
+    levs <- unique(x)
+    setNames(
+      colorRampPalette(brewer.pal(8, "Set2"))(length(levs)),
+      levs
+    )
+  }
+})
+
+#heatmap plotting parameters
+pheatmap(sampleDistMatrix,
+         clustering_distance_rows = sampleDists,
+         clustering_distance_cols = sampleDists,
+         annotation_col = annotation_col,
+         annotation_colors = auto_colors,
+         show_rownames = FALSE,
+         main = "Sample-to-Sample Distance Heatmap",
+         col = colorRampPalette(rev(brewer.pal(9, "Blues")))(255))
+
+```
+
+The principal component analysis plot above shows the difference between
+the two groups, control and experiment. The replicates within the
+control group are generally similar to each other, with only 10%
+variance. Meanwhile, sample within experiment replicates have 86%
+variance. For further investigation, sample-to-sample distance heatmap
+explains that the most distinct replicate in experiment group is
+exp_rep3. Based on the dendogram, exp_rep3 is considered closer to the
+control group compared to experiment.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+##ordering the result
+resOrdered <-res[order(res$padj),]
+deseq2_res <- as_tibble(resOrdered, rownames='gene_id')
+deseq2_res
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+##gene id concatenation
+ids <- read_tsv("results/gene_name.tsv", col_names = c('gene_id','gene_name'))
+ids
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+colnames(deseq2_res)
+colnames(ids)
+head(deseq2_res)
+head(ids)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+##join the deseq2 result and ids
+deseq2_res <- deseq2_res %>% left_join(ids) %>% relocate(gene_name)
+deseq2_res
+```
+
+**Top 10 Upregulated and Downregulated Genes**
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+library(dplyr)
+library(knitr)
+
+# Filter significant up- and downregulated genes
+uprg_filt <- deseq2_res %>%
+  filter(padj < 0.05, log2FoldChange >= 0) %>%
+  dplyr::select(gene_name)
+
+dwrg_filt <- deseq2_res %>%
+  filter(padj < 0.05, log2FoldChange <= 0) %>%
+  dplyr::select(gene_name)
+
+# Save to text files
+write.table(uprg_filt, "uprg_filt.txt", col.names = FALSE, row.names = FALSE, quote = FALSE)
+write.table(dwrg_filt, "dwrg_filt.txt", col.names = FALSE, row.names = FALSE, quote = FALSE)
+
+# Take top 10 from each
+up_top10 <- head(uprg_filt, 10)
+down_top10 <- head(dwrg_filt, 10)
+
+# Combine side by side (fill missing rows if lengths differ)
+combined <- data.frame(
+  Upregulated = up_top10$gene_name,
+  Downregulated = down_top10$gene_name
+)
+
+# Display as a clean table
+kable(combined)
+
+```
+```{r, echo=FALSE, warning=FALSE}
+num_rows_up <- length(count.fields("uprg_filt.txt", sep = "\n"))
+num_rows_dw <- length(count.fields("dwrg_filt.txt", sep = "\n"))
+cat("The number of upregulated genes is:", num_rows_up, "\n")
+cat("The number of downregulated genes is:", num_rows_dw, "\n")
+```
+The table above gives name of genes that are on the top ten list of the differentially expressed genes (DEGs) based on adjusted p-value less than 0.05 (padj<0.05). Adjusted p-value calculation in DESeq2 package is based on Benjamini-Hochberg (BH) multiple testing correction or false discovery rate control. The determination of p-value cutoff is arbitrary, depending on the accuracy required in the study.Using padj<0.05 means that it is expected to find 5% of the result to be significant by random chance (false positive). That said, genes with smaller padj value are ranked on the top, with log2FoldChange (log2FC) as the categorical parameter for grouping genes into upregulation or downregulation (Jafari and Ansari-Pour, 2018).  
+
+**Volcano Plot**
+```{r, echo=FALSE, message=FALSE, warning=FALSE,fig.width=5}
+#Volcano plot
+library(ggplot2)
+library(dplyr)
+library(ggrepel)
+
+# Define your genes of interest
+up_genes <- c("DUSP6", "KRAS", "SPP1", "LAMB2", "COL2A1")       # replace with your upregulated genes
+down_genes <- c("ONECUT1","INSM1", "NEUROD1","PAX4", "PAX6", "NEUROG3", "NKX2-2")  # replace with your downregulated genes
+
+# Prepare the DESeq2 results
+res_df <- deseq2_res %>%
+  drop_na(padj, log2FoldChange, gene_name) %>%
+  mutate(
+    status = case_when(
+      padj < 0.05 & log2FoldChange > 0 ~ "Upregulated",
+      padj < 0.05 & log2FoldChange < 0 ~ "Downregulated",
+      TRUE ~ "Not Significant"
+    ),
+    negLog10Padj = -log10(padj)
+  )
+
+# Save annotated results
+write.table(
+  res_df,
+  file = "DESeq2_results_annotated.tsv",
+  sep = "\t",
+  quote = FALSE,
+  row.names = FALSE
+)
+
+# Label data for selected genes only
+label_genes <- res_df %>%
+  filter(
+    (status == "Upregulated" & gene_name %in% up_genes) |
+    (status == "Downregulated" & gene_name %in% down_genes)
+  )
+
+# Volcano plot
+ggplot(res_df, aes(x = log2FoldChange, y = negLog10Padj, color = status)) +
+  geom_point(alpha = 0.7, size = 1.8) +
+  scale_color_manual(values = c(
+    "Upregulated" = "limegreen",
+    "Downregulated" = "gold",
+    "Not Significant" = "gray"
+  )) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "black") +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "black") +
+
+  # Label chosen genes only
+  geom_text_repel(
+    data = label_genes,
+    aes(label = gene_name),
+    nudge_x = ifelse(label_genes$log2FoldChange < 0, -1, 1),
+    size = 3,
+    max.overlaps = Inf,
+    box.padding = 0.5,
+    point.padding = 0.3,
+    nudge_y = 2,
+    direction = "both",
+    color = "black"
+  ) +
+
+  coord_cartesian(xlim = c(-10, 10), ylim = c(0, 20), expand = TRUE) +
+  theme_bw() +
+  labs(
+    title = "Volcano Plot (Selected Up- & Downregulated Genes Labeled)",
+    x = "Log2 Fold Change",
+    y = "-Log10 Adjusted p-value",
+    color = "Gene Status"
+  )
+
+```
+
+
+Typically, the change in gene expression is shown through a plot, and a volcano plot is one of many ways to visualise RNA-seq data. Each dot represents a gene, and the y-axis shows a range of padj values, while the negative range on the x-axis indicates downregulated genes and the positive range indicates upregulated ones.
+
+The highlighted genes shown on the plot are part of the findings of this study considered as important. The dataset used in this project comes from the specific group of WT and KO of human iPSCs at stage 5 (S5) of the development, or at endocrine precursor stage. The finding suggests that TYK inhibition or loss cause upregulation of KRAS, which interferes endocrine precursor formation, and high level of KRAS expression impedes endocrine neogenesis in the developing pancreas by the inhibition of NEUROG3 expression. NEUROG3 and NKX2-2 are the key pancreatic transcription factor (TF) genes, and along with other genes involved in beta-cell development, which are INSM1, NEUROD1, ONECUT1, PAX4, and PAX6, were downregulated due to TYK loss or inhibition. Conversely, genes related to receptor tyrosine kinases such as DUSP6, KRAS, SPP1, LAMB2, and COL2A1, were upregulated (Chandra et al., 2022). This plot was made using log2FC < 0 and log2FC > 0 for downregulated genes and upregulated genes, respectively. 
+
+While the original paper does not specify the general cutoff values used for categorization, the highlighted genes reported there correspond to those identified in this project. There are slight differences in the total number of upregulated and downregulated genes (319 and 412, respectively), which may be due to differences in the threshold parameters applied during the analysis.
+
+**Mean-Average Plot**
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.width=5}
+res_df <- deseq2_res %>%
+  drop_na(padj, log2FoldChange, gene_name) %>%
+  mutate(
+    status = case_when(
+      padj < 0.05 & log2FoldChange > 0 ~ "Upregulated",
+      padj < 0.05 & log2FoldChange < 0 ~ "Downregulated",
+      TRUE ~ "Not Significant"
+    ),
+    negLog10Padj = -log10(padj)
+  )
+
+top_genes <- res_df %>%
+  filter(
+    (status == "Upregulated" & gene_name %in% up_genes) |
+    (status == "Downregulated" & gene_name %in% down_genes)
+  )
+
+ggplot(res_df, aes(x = baseMean, y = log2FoldChange, color = status)) +
+  geom_point(alpha = 0.6) +
+  scale_x_log10() +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  scale_color_manual(values = c(
+    "Upregulated" = "limegreen",
+    "Downregulated" = "gold",
+    "Not Significant" = "gray"
+  )) +
+  geom_text_repel(
+    data = top_genes,
+    aes(label = gene_name),
+    size = 3,
+    color = "black",
+    nudge_y = ifelse(label_genes$log2FoldChange < 0, -1, 1),
+    max.overlaps = 20
+  ) +
+  labs(title = "MA Plot with Top 10 Significant Genes") +
+  theme_bw()
+```
+The mean–average (MA) plot provides a clearer visualisation of how reliable a gene’s significance is by showing its average expression (mean count across samples) against its log2FC. Gene data points located further to the right on the x-axis represent higher mean counts, while the y-axis indicates the magnitude and direction of expression change for each gene. Given that, upregulated genes, KRAS, LAMB2, and COL2A1, are more significantly expressed in higher counts, relatively. This plot was made using the same cutoff value as the volcano plot. 
+
+**FGSEA analysis**
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+colnames(deseq2_res)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+library(fgsea)
+library(dplyr)
+library(AnnotationDbi)
+library(org.Hs.eg.db)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+##sorting and cleaning up the deseq2 result based on log2Fold###
+deseq2_res_ordered <- deseq2_res %>%
+  drop_na(log2FoldChange, gene_name, padj) %>%
+  distinct(gene_name, .keep_all = TRUE) %>%
+  arrange(desc(log2FoldChange))
+
+deseq2_res_ordered
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+### Read in the GMT file
+pathways <- gmtPathways("c2.cp.v2025.1.Hs.symbols.gmt")
+head(pathways)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+ranks <- setNames(deseq2_res_ordered$log2FoldChange, deseq2_res_ordered$gene_name)
+ranks <- sort(ranks, decreasing = TRUE)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+fgseaRes <- fgsea(pathways, ranks, minSize=15, maxSize=500) 
+fgseaRes
+```
+**FGSEA enrichment plot**
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+sigPathways <- fgseaRes %>%
+  filter(!is.na(padj)) %>%
+  filter(padj< 0.05) %>%
+  arrange(desc(NES)) %>%   # or NES absolute value if you want magnitude
+  head(20) 
+sigPathways
+
+library(dplyr)
+library(fgsea)
+
+# Select top 10 positive and negative pathways by p-value
+topPathwaysUp <- fgseaRes %>%
+  filter(NES > 0) %>%
+  arrange(padj) %>%
+  slice_head(n = 10) %>%
+  pull(pathway)
+
+topPathwaysDown <- fgseaRes %>%
+  filter(NES < 0) %>%
+  arrange(padj) %>%
+  slice_head(n = 10) %>%
+  pull(pathway)
+
+topPathways <- c(topPathwaysUp, rev(topPathwaysDown))
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+# Make sure your pathways list and ranks are correct
+plotGseaTable(pathways[topPathways], ranks, fgseaRes, gseaParam = 0.5)
+
+#topPathways$pathway <- gsub("^REACTOME_", "", topPathways$pathway)
+#topPathways$pathway <- str_wrap(topPathways$pathway, width = 40)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+plotEnrichment(pathways[["PID_P53_DOWNSTREAM_PATHWAY"]],
+               ranks) + labs(title="PID_P53_DOWNSTREAM_PATHWAY")
+```
+The following results are analyzed from fast gene set enrichment analysis (FGSEA), which was developed based on gene set enrichment analysis (GSEA). Both methods share the same concept; however, FGSEA runs much faster because it takes gene-level statistics (such as fold change or test statistic) as input instead of raw expression data. FGSEA can be implemented as an R package and estimates how likely a pathway is to appear non-randomly, based on these pre-computed gene-level results. 
+
+The list of pathways used in this project was obtained from the curated gene sets under the canonical pathways category in the Molecular Signatures Database (MSigDB; https://www.gsea-msigdb.org/gsea/msigdb/human/collections.jsp#C2, accessed on October 20th, 2025). The pathways are organised based on the genes that are differentially expressed within each pathway and their respective positions in the ranked list. Each pathway plot consists of multiple vertical lines, with some concentrated towards the left and others towards the right. These concentrated regions indicate whether the genes in that pathway are predominantly upregulated or downregulated. The overall magnitude of gene expression changes within each pathway can also be assessed using the Normalised Enrichment Score (NES), where positive values indicate upregulation and negative values indicate downregulation.
+
+Each pathway can be examined in more detail by plotting it individually. For instance, the PID_P53_DOWNSTREAM_PATHWAY shows that most genes in this pathway are upregulated, with an enrichment score (ES) peaking at 0.6 and a dense cluster of vertical lines on the left side of the x-axis. Different pathway databases may give varying results regarding which pathways are significantly enriched in an experiment. This explains the difference of pathways enriched in this project compared to the ones in the original study. 
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+library(ggplot2)
+library(stringr)
+
+# Suppose your dataframe is topPathways
+sigPathways$pathway <- str_wrap(sigPathways$pathway, width = 30)  # wrap at ~30 characters
+
+ggplot(sigPathways, aes(x = reorder(pathway, NES), y = NES, fill = padj)) +
+  geom_col(width = 0.7) +
+  coord_flip() +  # flip so pathway labels are on y-axis
+  scale_fill_gradient(low = "#d73027", high = "#4575b4", name = "Adjusted p-value") +
+  labs(title = "Top Enriched Reactome Pathways (FGSEA)", x = "Pathway", y = "Enrichment Score (NES)") +
+  theme_bw(base_size = 5) +
+  theme(
+    plot.title = element_text(size = 10, face = "bold", hjust = 0.5),
+    axis.text.y = element_text(size = 6, hjust = 1),  # smaller and aligned
+    axis.text.x = element_text(size = 11)
+  )
+```
+The following bar plot gives easier visualization of how the pathways are ordered and how significant they are in adjusted p-value. The order of the pathways are slightly different, due to fact that the previous ranking plot specifically set to display ten upregulated and downregulated pathways. Overall, the pathways here have values of padj < 0.05, and NES ranged from < -1 and > 2. 
+
+
+
+## **CITATIONS**
+
+Chandra, V., Ibrahim, H., Halliez, C., et al. (2022). The type 1 diabetes gene TYK2 regulates beta-cell development and its responses to interferon-alpha. Nature Communications, 13, 6363. https://doi.org/10.1038/s41467-022-34069-z
+
+Jafari, M., & Ansari-Pour, N. (2019). Why, when and how to adjust your p values? Cell Journal, 20(4), 604–607. https://doi.org/10.22074/cellj.2019.5992

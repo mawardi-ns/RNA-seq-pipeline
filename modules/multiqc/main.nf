@@ -6,14 +6,14 @@ process MULTIQC {
     publishDir params.outdir, mode: "copy"
 
     input:
-    path("*")
+    path results
 
     output:
     path("multiqc_report.html")
 
     script:
     """
-    multiqc .
+    multiqc ${results} -o .
     """
 
     
